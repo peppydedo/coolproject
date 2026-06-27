@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Live Temperature Dashboard</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;900&display=swap');
+  * { font-family: 'Inter', sans-serif; }
+
+  .glow        { box-shadow: 0 0 40px rgba(6,182,212,.15), 0 0 80px rgba(6,182,212,.05); }
+  .glow-text   { text-shadow: 0 0 30px rgba(6,182,212,.6); }
+  .input-glow:focus { box-shadow: 0 0 0 2px rgba(6,182,212,.5), 0 0 20px rgba(6,182,212,.15); }
+  .btn-glow:hover   { box-shadow: 0 0 20px rgba(6,182,212,.4); }
+
+  /* ── Animations ───────────────────────────────────────── */
+  @keyframes spin       { to { transform: rotate(360deg); } }
+  @keyframes pulse-scale{ 0%,100%{transform:scale(1)} 50%{transform:scale(1.1)} }
+  @keyframes drift      { 0%,100%{transform:translateX(0)} 50%{transform:translateX(7px)} }
+  @keyframes rain-drop  { 0%{transform:translateY(0);opacity:0} 25%{opacity:1} 100%{transform:translateY(52px);opacity:0} }
+  @keyframes snow-drop  { 0%{transform:translateY(0) rotate(0deg);opacity:0} 20%{opacity:1} 100%{transform:translateY(55px) rotate(360deg);opacity:0} }
+  @keyframes fog-shift  { 0%,100%{transform:translateX(-5px);opacity:.5} 50%{transform:translateX(5px);opacity:.9} }
+  @keyframes flash      { 0%,85%,100%{opacity:0} 88%,94%{opacity:1} 91%,97%{opacity:.15} }
+  @keyframes pulse-ring { 0%,100%{opacity:.4;transform:scale(1)} 50%{opacity:1;transform:scale(1.05)} }
+
+  .anim-spin    { transform-box:fill-box; transform-origin:center; animation:spin 10s linear infinite; }
+  .anim-pulse   { transform-box:fill-box; transform-origin:center; animation:pulse-scale 3s ease-in-out infinite; }
+  .anim-drift   { transform-box:fill-box; transform-origin:center; animation:drift 4s ease-in-out infinite; }
+  .anim-rain    { animation:rain-drop 1.3s linear infinite; }
+  .anim-snow    { transform-box:fill-box; transform-origin:center; animation:snow-drop 2.2s ease-in-out infinite; }
+  .anim-fog     { transform-box:fill-box; transform-origin:center; animation:fog-shift 3.5s ease-in-out infinite; }
+  .anim-flash   { animation:flash 2.6s ease-in-out infinite; }
+  .loading-pulse{ animation:pulse-ring 1.4s ease-in-out infinite; }
+
+  /* ── Map ──────────────────────────────────────────────── */
+  #map { height: 220px; border-radius: 12px; }
+  .leaflet-container { background: #0f172a !important; }
+  .leaflet-tile-pane { filter: brightness(.9) saturate(.8); }
+</style>
+</head>
+<body class="bg-slate-950 min-h-screen flex items-center justify-center p-4 py-10">
+
+<div class="w-full max-w-xl space-y-4">
+
+  <!-- Header -->
+  <div class="text-center mb-8">
+    <div class="inline-flex items-center gap-2 mb-3">
+      <div class="w-2 h-2 rounded-full bg-cyan-400 animate-ping"></div>
+      <span class="text-cyan-400 text-xs font-semibold tracking-[0.2em] uppercase">Live Weather</span>
+    </div>
+    <h1 class="text-3xl font-black text-white tracking-tight">Temperature<span class="text-cyan-400"> Dashboard</span></h1>
+  </div>
+
+  <!-- Search card -->
+  <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 glow">
+    <div class="flex gap-3">
+      <input id="cityInput" type="text" placeholder="Enter city name..."
+        class="input-glow flex-1 bg-slate-800 border border-slate-700 text-white placeholder-slate-500 rounded-xl px-4 py-3 text-sm outline-none transition-all duration-200 focus:border-cyan-500"/>
+      <button id="searchBtn" onclick="fetchWeather()"
+        class="btn-glow bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold px-5 py-3 rounded-xl text-sm transition-all duration-200 whitespace-nowrap">
+        Check Weather
+      </button>
+    </div>
+  </div>
+
+  <!-- Status (loading / error) -->
+  <div id="statusCard" class="hidden bg-slate-900 border border-slate-800 rounded-2xl p-6 glow">
+    <div id="statusContent"></div>
+  </div>
+
+  <!-- Result card -->
+  <div id="resultCard" class="hidden bg-slate-900 border border-slate-800 rounded-2xl p-6 glow space-y-5">
+
+    <!-- Weather: info + animation -->
+    <div class="flex items-center gap-5">
+      <div class="flex-1 min-w-0">
+        <p class="text-slate-500 text-xs font-semibold tracking-[0.15em] uppercase mb-1">Current Temperature</p>
+        <h2 id="cityName"    class="text-white text-xl font-bold truncate"></h2>
+        <p  id="cityCountry" class="text-slate-500 text-sm mb-3"></p>
+        <div class="flex items-start gap-1 mb-2">
+          <span id="tempValue" class="glow-text text-7xl font-black leading-none"></span>
+          <span id="tempUnit"  class="text-2xl font-bold mt-2">°C</span>
+        </div>
+        <p id="weatherDesc" class="text-slate-400 text-sm font-medium"></p>
+        <p id="coords"      class="text-slate-600 text-xs mt-1"></p>
+      </div>
+
+      <!-- SVG weather animation -->
+      <div class="w-28 h-28 flex-shrink-0">
+        <div id="weatherAnim" class="w-full h-full"></div>
+      </div>
+    </div>
+
+    <!-- Divider -->
+    <div class="border-t border-slate-800"></div>
+
+    <!-- Map -->
+    <div>
+      <p class="text-slate-500 text-xs font-semibold tracking-[0.15em] uppercase mb-3">Location</p>
+      <div id="map"></div>
+    </div>
+
+  </div>
+
+  <p class="text-center text-slate-700 text-xs">Powered by Open-Meteo · No API key required</p>
+</div>
+
+<script>
+const input      = document.getElementById('cityInput');
+const btn        = document.getElementById('searchBtn');
+const resultCard = document.getElementById('resultCard');
+const statusCard = document.getElementById('statusCard');
+const statusContent = document.getElementById('statusContent');
+let leafletMap = null, mapMarker = null;
+
+input.addEventListener('keydown', e => { if (e.key === 'Enter') fetchWeather(); });
+
+// ── Status helpers ────────────────────────────────────────
+function showStatus(html) {
+  resultCard.classList.add('hidden');
+  statusCard.classList.remove('hidden');
+  statusContent.innerHTML = html;
+}
+function clearStatus() { statusCard.classList.add('hidden'); }
+
+function showLoading() {
+  showStatus(`<div class="loading-pulse text-center py-6">
+    <div class="text-cyan-400 text-4xl mb-3">⟳</div>
+    <p class="text-slate-400 text-sm">Fetching data…</p>
+  </div>`);
+}
+function showError(msg) {
+  showStatus(`<div class="text-center py-6">
+    <div class="text-red-400 text-3xl mb-3">✕</div>
+    <p class="text-red-400 font-semibold text-sm">${msg}</p>
+  </div>`);
+}
+
+// ── WMO code → condition ─────────────────────────────────
+function decodeCode(code) {
+  if (code === 0)          return { label: 'Clear Sky',     type: 'sun' };
+  if (code <= 2)           return { label: 'Partly Cloudy', type: 'partlyCloudy' };
+  if (code === 3)          return { label: 'Overcast',      type: 'cloud' };
+  if (code <= 48)          return { label: 'Foggy',         type: 'fog' };
+  if (code <= 67)          return { label: 'Rainy',         type: 'rain' };
+  if (code <= 77)          return { label: 'Snowy',         type: 'snow' };
+  if (code <= 82)          return { label: 'Rain Showers',  type: 'rain' };
+  if (code <= 86)          return { label: 'Snow Showers',  type: 'snow' };
+  return                          { label: 'Thunderstorm',  type: 'storm' };
+}
+
+// ── SVG weather animations ───────────────────────────────
+function buildSVG(type) {
+  // Helper: 8 sun rays rotated around (cx,cy) with given line length
+  const rays = (cx, cy, r1, r2, sw) =>
+    Array.from({length:8}, (_, i) =>
+      `<line x1="${cx}" y1="${cy-r1}" x2="${cx}" y2="${cy-r2}"
+        stroke="#fbbf24" stroke-width="${sw}" stroke-linecap="round"
+        transform="rotate(${i*45},${cx},${cy})"/>`
+    ).join('');
+
+  // Cloud shape reused across types
+  const cloud = (cx, cy, fill1='#334155', fill2='#475569', fill3='#64748b') => `
+    <g class="anim-drift">
+      <ellipse cx="${cx}"    cy="${cy+18}" rx="34" ry="15" fill="${fill1}"/>
+      <ellipse cx="${cx-14}" cy="${cy+8}"  rx="20" ry="18" fill="${fill2}"/>
+      <ellipse cx="${cx+12}" cy="${cy+6}"  rx="22" ry="19" fill="${fill3}"/>
+    </g>`;
+
+  const drops = (positions) => positions.map(([x, delay]) =>
+    `<line x1="${x}" y1="0" x2="${x-5}" y2="18"
+      stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round"
+      class="anim-rain" style="animation-delay:${delay}s"/>`
+  ).join('');
+
+  const flakes = (positions) => positions.map(([x, delay]) =>
+    `<text x="${x}" y="0" text-anchor="middle" fill="#bae6fd" font-size="13"
+      class="anim-snow" style="animation-delay:${delay}s">❄</text>`
+  ).join('');
+
+  const svgs = {
+
+    sun: `<svg viewBox="0 0 100 100" class="w-full h-full">
+      <g class="anim-spin">${rays(50,50,14,26,3.5)}</g>
+      <circle cx="50" cy="50" r="20" fill="#fbbf24" class="anim-pulse"/>
+    </svg>`,
+
+    partlyCloudy: `<svg viewBox="0 0 100 100" class="w-full h-full">
+      <g class="anim-spin">${rays(28,32,9,18,2.5)}</g>
+      <circle cx="28" cy="32" r="12" fill="#fbbf24" class="anim-pulse"/>
+      ${cloud(60, 48)}
+    </svg>`,
+
+    cloud: `<svg viewBox="0 0 100 100" class="w-full h-full">
+      ${cloud(50, 42)}
+    </svg>`,
+
+    rain: `<svg viewBox="0 0 100 120" class="w-full h-full">
+      ${cloud(50, 30)}
+      <g transform="translate(0,68)">
+        ${drops([[32,0],[47,0.28],[62,0.55],[40,0.7],[55,0.14]])}
+      </g>
+    </svg>`,
+
+    snow: `<svg viewBox="0 0 100 120" class="w-full h-full">
+      ${cloud(50, 28, '#334155', '#475569', '#94a3b8')}
+      <g transform="translate(0,66)">
+        ${flakes([[32,0],[50,0.5],[67,1],[41,0.8],[58,0.25]])}
+      </g>
+    </svg>`,
+
+    fog: `<svg viewBox="0 0 100 100" class="w-full h-full">
+      ${[26,40,54,68].map((y, i) =>
+        `<rect x="8" y="${y}" width="84" height="7" rx="3.5"
+          fill="#94a3b8" opacity="${.22 + i * .1}"
+          class="anim-fog" style="animation-delay:${i * .55}s"/>`
+      ).join('')}
+    </svg>`,
+
+    storm: `<svg viewBox="0 0 100 120" class="w-full h-full">
+      ${cloud(50, 28, '#1e293b', '#334155', '#475569')}
+      <polyline points="56,60 44,80 54,80 40,105"
+        fill="none" stroke="#fbbf24" stroke-width="4"
+        stroke-linecap="round" stroke-linejoin="round" class="anim-flash"/>
+    </svg>`,
+  };
+
+  return svgs[type] ?? svgs.cloud;
+}
+
+// ── Map ──────────────────────────────────────────────────
+function updateMap(lat, lon) {
+  if (!leafletMap) {
+    leafletMap = L.map('map', { zoomControl: true, attributionControl: false })
+      .setView([lat, lon], 9);
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom: 19 })
+      .addTo(leafletMap);
+    L.control.attribution({ prefix: '© OpenStreetMap · CartoDB' }).addTo(leafletMap);
+  } else {
+    leafletMap.setView([lat, lon], 9);
+    if (mapMarker) leafletMap.removeLayer(mapMarker);
+  }
+  mapMarker = L.circleMarker([lat, lon], {
+    radius: 10, fillColor: '#06b6d4', color: '#fff', weight: 2.5, fillOpacity: .9
+  }).addTo(leafletMap);
+}
+
+// ── Main fetch ───────────────────────────────────────────
+async function fetchWeather() {
+  const city = input.value.trim();
+  if (!city) { input.focus(); return; }
+
+  btn.disabled = true;
+  showLoading();
+
+  try {
+    const geoRes = await fetch(
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1`
+    );
+    if (!geoRes.ok) throw new Error('Geocoding service unavailable');
+    const geo = await geoRes.json();
+    if (!geo.results?.length) { showError(`City "${city}" not found. Try a different name.`); return; }
+
+    const { name, country, latitude, longitude } = geo.results[0];
+
+    const wxRes = await fetch(
+      `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,weathercode`
+    );
+    if (!wxRes.ok) throw new Error('Weather service unavailable');
+    const wx = await wxRes.json();
+
+    const temp = wx.current?.temperature_2m;
+    const code = wx.current?.weathercode ?? 0;
+    if (temp === undefined) throw new Error('Temperature data unavailable');
+
+    const { label, type } = decodeCode(code);
+    const tc = temp <= 0 ? 'text-blue-400' : temp <= 15 ? 'text-cyan-400' : temp <= 28 ? 'text-emerald-400' : 'text-orange-400';
+
+    document.getElementById('cityName').textContent    = name;
+    document.getElementById('cityCountry').textContent = country;
+    document.getElementById('weatherDesc').textContent = label;
+    document.getElementById('coords').textContent      = `${latitude.toFixed(4)}°N, ${longitude.toFixed(4)}°E`;
+    document.getElementById('weatherAnim').innerHTML   = buildSVG(type);
+
+    const tv = document.getElementById('tempValue');
+    tv.className  = `glow-text ${tc} text-7xl font-black leading-none`;
+    tv.textContent = temp;
+    document.getElementById('tempUnit').className = `${tc} text-2xl font-bold mt-2`;
+
+    clearStatus();
+    resultCard.classList.remove('hidden');
+
+    // Init/update map after card is visible so Leaflet can measure the div
+    setTimeout(() => { updateMap(latitude, longitude); leafletMap.invalidateSize(); }, 100);
+
+  } catch (err) {
+    showError(err.message || 'Network error. Please try again.');
+  } finally {
+    btn.disabled = false;
+  }
+}
+</script>
+</body>
+</html>
